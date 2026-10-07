@@ -43,7 +43,7 @@
         commonPackages = [
           androidCli
           androidSdk
-          pkgs.jdk17
+          pkgs.jdk21
           # Rustup for building libturso_sync_sdk_kit.so (vendored in
           # app/sharedLogic/src/androidMain/jniLibs). The turso repo pins
           # channel 1.88 + Android tier-2 targets via rust-toolchain.toml;
@@ -120,7 +120,7 @@
         '';
 
         commonShellEnv = ''
-          export JAVA_HOME="${pkgs.jdk17.home}"
+          export JAVA_HOME="${pkgs.jdk21.home}"
           export ANDROID_HOME="${androidSdk}/libexec/android-sdk"
           export ANDROID_SDK_ROOT="$ANDROID_HOME" # deprecada
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk-bundle"
