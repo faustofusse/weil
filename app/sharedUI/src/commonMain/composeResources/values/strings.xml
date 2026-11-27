@@ -144,6 +144,11 @@
     <!-- Categories (expense accounts) -->
     <string name="categories_title">Categorías</string>
     <string name="categories_empty">Todavía no hay categorías de gasto</string>
+    <string name="categories_period_last_month">Último mes</string>
+    <string name="categories_period_this_month">Este mes</string>
+    <string name="categories_period_all">Todo</string>
+    <string name="categories_period_range">Rango…</string>
+    <string name="categories_period_range_title">Elegí un rango</string>
     <string name="category_new_title">Nueva categoría</string>
     <string name="category_edit_title">Editar categoría</string>
     <string name="category_icon_label">Cambiar ícono</string>

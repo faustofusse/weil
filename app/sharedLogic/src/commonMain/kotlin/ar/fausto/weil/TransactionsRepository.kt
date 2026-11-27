@@ -901,12 +901,32 @@ class TransactionsRepository(private val db: DatabaseProvider) {
     }
 
     /** Leaf-level totals per commodity, straight from postings. */
-    suspend fun leafBalances(): Map<String, Map<String, Long>> = db.useForRead { d ->
-        d.query(
+    suspend fun leafBalances(): Map<String, Map<String, Long>> = leafBalances(null, null)
+
+    /**
+     * Per-account sums of the postings whose transaction falls in the
+     * inclusive [from]..[to] range (epoch ms; null leaves that end open) —
+     * what an account *moved* in a period rather than its balance.
+     */
+    suspend fun leafBalances(from: Long?, to: Long?): Map<String, Map<String, Long>> = db.useForRead { d ->
+        val where = listOfNotNull(
+            if (from == null) null else "t.date >= :from",
+            if (to == null) null else "t.date <= :to",
+        )
+        val params = buildMap<String, Any> {
+            from?.let { put(":from", it) }
+            to?.let { put(":to", it) }
+        }
+        val sql = if (where.isEmpty()) {
             "select account_id, commodity, sum(amount_minor) from postings" +
-                " group by account_id, commodity",
-            null,
-        ) { rows ->
+                " group by account_id, commodity"
+        } else {
+            "select p.account_id, p.commodity, sum(p.amount_minor)" +
+                " from postings p join transactions t on p.transaction_id = t.id" +
+                where.joinToString(" and ", prefix = " where ") +
+                " group by p.account_id, p.commodity"
+        }
+        d.query(sql, params.ifEmpty { null }) { rows ->
             val result = mutableMapOf<String, MutableMap<String, Long>>()
             for (row in rows) {
                 if (row.size < 3) continue

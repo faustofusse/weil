@@ -182,6 +182,66 @@ class LedgerState(
     }
 
     /**
+     * The window Categorías sums over. Held here rather than in the screen so
+     * switching tabs and back keeps the user's pick; not persisted, since
+     * reopening the app on last month is the useful default.
+     */
+    var categoryPeriod by mutableStateOf<CategoryPeriod>(CategoryPeriod.LastMonth)
+        private set
+
+    /** Leaf sums of [categoryPeriod] as last read; null until the first read. */
+    private var storedPeriodLeafTotals by mutableStateOf<Map<String, Map<String, Long>>?>(null)
+
+    /** [categoryPeriod]'s bounds as of the last read, so pending rows are filtered by the same window. */
+    private var periodBounds by mutableStateOf<Pair<Long?, Long?>>(null to null)
+
+    /**
+     * [displayTotals] restricted to [categoryPeriod]: what each account moved
+     * in that window, subtree-rolled and valued. [CategoryPeriod.All] is
+     * [displayTotals] itself. Empty while a period's first read is in flight:
+     * falling back to all-time numbers would print them under an «Último mes»
+     * label.
+     */
+    val periodDisplayTotals: Map<String, Map<String, Long>> by derivedStateOf {
+        if (categoryPeriod == CategoryPeriod.All) return@derivedStateOf displayTotals
+        val stored = storedPeriodLeafTotals ?: return@derivedStateOf emptyMap()
+        val (from, to) = periodBounds
+        val inWindow = unseen.filter { tx -> (from == null || tx.date >= from) && (to == null || tx.date <= to) }
+        val leafs = if (inWindow.isEmpty()) {
+            stored
+        } else {
+            val merged = stored.mapValues { (_, v) -> v.toMutableMap() }.toMutableMap()
+            for (tx in inWindow) {
+                for (posting in tx.postings) {
+                    val byCommodity = merged.getOrPut(posting.accountId) { mutableMapOf() }
+                    byCommodity[posting.commodity] = (byCommodity[posting.commodity] ?: 0L) + posting.amountMinor
+                }
+            }
+            merged
+        }
+        val v = valuation
+        rollupSubtrees(tree, leafs.mapValues { (_, byCommodity) -> v.value(byCommodity) })
+    }
+
+    fun chooseCategoryPeriod(period: CategoryPeriod) {
+        if (period == categoryPeriod) return
+        categoryPeriod = period
+        storedPeriodLeafTotals = null
+        scope.launch { runCatching { loadPeriod() } }
+    }
+
+    private suspend fun loadPeriod() {
+        val period = categoryPeriod
+        if (period == CategoryPeriod.All) return
+        val bounds = period.bounds()
+        val leafs = ledger.leafBalances(bounds.first, bounds.second)
+        // A newer pick may have landed while this one was reading.
+        if (period != categoryPeriod) return
+        periodBounds = bounds
+        storedPeriodLeafTotals = leafs
+    }
+
+    /**
      * Latest [RECENT_COUNT] transactions for Home's "recent" section. Lives
      * here, not in a screen-local `remember`, so it survives navigating away
      * and back: Home would otherwise dispose its composition and briefly
@@ -275,6 +335,7 @@ class LedgerState(
         netWorthCurrency = rows[NET_WORTH_CURRENCY_KEY] ?: DEFAULT_NET_WORTH_CURRENCY
         investmentsDisplay = InvestmentsDisplay.parse(rows[INVESTMENTS_DISPLAY_KEY])
         storedRecent = newRecent
+        runCatching { loadPeriod() }
         if (settled.isNotEmpty()) {
             pending = pending.filterNot { it.id in settled }
             written.removeAll(settled)
@@ -340,6 +401,7 @@ class LedgerState(
                 action()
                 tree = accounts.tree()
                 storedLeafTotals = ledger.leafBalances()
+                loadPeriod()
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 error = e.message ?: e.toString()

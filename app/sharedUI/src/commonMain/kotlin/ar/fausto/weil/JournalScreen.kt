@@ -135,7 +135,7 @@ private const val JOURNAL_SKELETON_COUNT = 16
 /** Rows scrolled past before the scroll-to-top button appears. */
 private const val SCROLL_TOP_THRESHOLD = 8
 
-private const val DAY_MILLIS = 24L * 60 * 60 * 1000
+internal const val DAY_MILLIS = 24L * 60 * 60 * 1000
 
 /** Journal of transactions, newest first, grouped under day headers. */
 @Composable

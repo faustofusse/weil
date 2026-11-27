@@ -18,11 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +61,13 @@ import weil.app.sharedui.generated.resources.account_name_label
 import weil.app.sharedui.generated.resources.action_add
 import weil.app.sharedui.generated.resources.action_cancel
 import weil.app.sharedui.generated.resources.action_delete
+import weil.app.sharedui.generated.resources.action_ok
+import weil.app.sharedui.generated.resources.categories_period_all
+import weil.app.sharedui.generated.resources.categories_period_last_month
+import weil.app.sharedui.generated.resources.categories_period_range
+import weil.app.sharedui.generated.resources.categories_period_range_title
+import weil.app.sharedui.generated.resources.categories_period_this_month
+import weil.app.sharedui.generated.resources.journal_date_range_filter_active
 import weil.app.sharedui.generated.resources.action_save
 import weil.app.sharedui.generated.resources.action_undo
 import weil.app.sharedui.generated.resources.categories_empty
@@ -87,6 +99,7 @@ fun CategoriesScreen(
     }
     var editing by remember { mutableStateOf<Account?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var pickingRange by remember { mutableStateOf(false) }
 
     val expenses = remember(ledgerState.tree) {
         ledgerState.tree.filter { it.account.type == AccountType.Expense }
@@ -136,6 +149,13 @@ fun CategoriesScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 ) {
+                    item(key = "period") {
+                        PeriodChips(
+                            selected = ledgerState.categoryPeriod,
+                            onSelect = ledgerState::chooseCategoryPeriod,
+                            onPickRange = { pickingRange = true },
+                        )
+                    }
                     items(rows, key = { node -> node.account.id }) { node ->
                         CategoryRow(
                             state = ledgerState,
@@ -150,6 +170,17 @@ fun CategoriesScreen(
                 }
             }
         }
+    }
+
+    if (pickingRange) {
+        RangePickerDialog(
+            current = ledgerState.categoryPeriod as? CategoryPeriod.Custom,
+            onDismiss = { pickingRange = false },
+            onPick = {
+                ledgerState.chooseCategoryPeriod(it)
+                pickingRange = false
+            },
+        )
     }
 
     if (creating) {
@@ -178,7 +209,8 @@ private fun CategoryRow(
     val account = node.account
     val look = state.looks[account.id]
     val paint = accountPaint(look?.color, seed = look?.seed ?: account.id)
-    val total = state.displayTotals[account.id].orEmpty()
+    // Spending in the window picked above the list, not the all-time balance.
+    val total = state.periodDisplayTotals[account.id].orEmpty()
     AppListRow(
         icon = AccountIcons.resolve(look?.icon, account.type),
         paint = paint,
@@ -212,6 +244,100 @@ private fun CategoryRow(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+/**
+ * The window the totals cover: three presets and a custom range. The custom
+ * chip prints its dates once picked, and tapping it again reopens the picker
+ * on them.
+ */
+@Composable
+private fun PeriodChips(
+    selected: CategoryPeriod,
+    onSelect: (CategoryPeriod) -> Unit,
+    onPickRange: () -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    ) {
+        val presets = listOf(
+            CategoryPeriod.LastMonth to Res.string.categories_period_last_month,
+            CategoryPeriod.ThisMonth to Res.string.categories_period_this_month,
+            CategoryPeriod.All to Res.string.categories_period_all,
+        )
+        items(presets, key = { it.second.key }) { (period, label) ->
+            FilterChip(
+                selected = selected == period,
+                onClick = { onSelect(period) },
+                label = { Text(stringResource(label)) },
+            )
+        }
+        item(key = "range") {
+            val custom = selected as? CategoryPeriod.Custom
+            FilterChip(
+                selected = custom != null,
+                onClick = onPickRange,
+                leadingIcon = { Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                label = {
+                    Text(
+                        if (custom == null) {
+                            stringResource(Res.string.categories_period_range)
+                        } else {
+                            stringResource(
+                                Res.string.journal_date_range_filter_active,
+                                dateInputOf(custom.fromDay),
+                                dateInputOf(custom.toDay),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Material's range picker. It speaks UTC midnights (see [pickerMillisOf]),
+ * translated here to the local days [CategoryPeriod.Custom] holds.
+ */
+@Composable
+private fun RangePickerDialog(
+    current: CategoryPeriod.Custom?,
+    onDismiss: () -> Unit,
+    onPick: (CategoryPeriod.Custom) -> Unit,
+) {
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = current?.let { pickerMillisOf(dateInputOf(it.fromDay)) },
+        initialSelectedEndDateMillis = current?.let { pickerMillisOf(dateInputOf(it.toDay)) },
+    )
+    fun local(utc: Long?): Long? = utc?.let { parseDateInput(dateInputOfPicker(it)) }
+    val from = local(state.selectedStartDateMillis)
+    // A single tapped day is a one-day range.
+    val to = local(state.selectedEndDateMillis) ?: from
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = { if (from != null && to != null) onPick(CategoryPeriod.Custom(from, to)) },
+                enabled = from != null,
+            ) { Text(stringResource(Res.string.action_ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
+        },
+    ) {
+        DateRangePicker(
+            state = state,
+            title = {
+                Text(
+                    stringResource(Res.string.categories_period_range_title),
+                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp),
+                )
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
